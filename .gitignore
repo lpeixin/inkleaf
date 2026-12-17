@@ -1,0 +1,52 @@
+# macOS system files
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100
+.Trashes
+
+# Swift Package Manager
+.build/
+.swiftpm/
+Package.resolved
+
+# Xcode & Build artifacts
+build/
+DerivedData/
+*.xcodeproj/project.xcworkspace/xcuserdata/
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+xcuserdata/
+*.xcuserstate
+*.xcscmblueprint
+*.xccheckout
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+*.app
+*.dmg
+*.pkg
+
+# Editor & IDE local directories
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Local environment, secrets & personal data
+.env
+.env.*
+*.local
+*.pem
+*.p12
+*.mobileprovision
+*.provisionprofile
+library.json
+settings.json
+
+# Prevent committing personal e-book files placed in the workspace
+*.epub
