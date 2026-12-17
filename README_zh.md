@@ -142,10 +142,13 @@ open Package.swift
 swift run InkLeaf
 ```
 
-### 方式 3：打包为独立 `InkLeaf.app`
+### 方式 3：打包为独立 `InkLeaf.app` 或发布版 `.dmg` 安装包
 ```bash
 ./scripts/build-app.sh
 open build/InkLeaf.app
+
+# 生成可拖拽安装的压缩版 .dmg（设置 INKLEAF_UNIVERSAL=1 构建 Apple Silicon + Intel 通用版）
+INKLEAF_UNIVERSAL=1 ./scripts/build-dmg.sh 1.0.0
 ```
 
 ### 运行单元测试

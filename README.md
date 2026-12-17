@@ -142,10 +142,13 @@ Select the `InkLeaf` scheme targeting **My Mac**, then press `⌘R` to build and
 swift run InkLeaf
 ```
 
-### Option 3: Build Standalone `InkLeaf.app`
+### Option 3: Build Standalone `InkLeaf.app` or Release `.dmg`
 ```bash
 ./scripts/build-app.sh
 open build/InkLeaf.app
+
+# Build a compressed drag-to-install .dmg (set INKLEAF_UNIVERSAL=1 for arm64 + x86_64)
+INKLEAF_UNIVERSAL=1 ./scripts/build-dmg.sh 1.0.0
 ```
 
 ### Run Unit Tests
