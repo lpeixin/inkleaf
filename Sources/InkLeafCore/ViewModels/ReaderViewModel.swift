@@ -13,6 +13,7 @@ public struct ReaderCommand: Equatable, Sendable {
         case nextPage
         case prevPage
         case goToFragment(String)
+        case goToFraction(Double)
     }
 
     public let id = UUID()
@@ -39,12 +40,14 @@ public final class ReaderViewModel {
     public var isChromeVisible: Bool = true
     public var isTOCOpen: Bool = false
     public var isSettingsOpen: Bool = false
+    public var showEndOfBookNotice: Bool = false
 
     public var pendingCommand: ReaderCommand? = nil
     /// Incremented whenever the chapter must reload even if index is unchanged
     public var chapterLoadToken: UUID = UUID()
 
     private var saveTask: Task<Void, Never>?
+    private var endNoticeTask: Task<Void, Never>?
 
     public init(libraryViewModel: LibraryViewModel, book: Book) {
         self.libraryViewModel = libraryViewModel
@@ -73,6 +76,11 @@ public final class ReaderViewModel {
         return libraryViewModel.storage.extractedDirectory(for: book)
     }
 
+    public var currentChapterHref: String? {
+        guard let book, book.spine.indices.contains(chapterIndex) else { return nil }
+        return book.spine[chapterIndex].href
+    }
+
     public var currentChapterURL: URL? {
         guard let book else { return nil }
         return libraryViewModel.storage.chapterURL(for: book, chapterIndex: chapterIndex)
@@ -92,8 +100,17 @@ public final class ReaderViewModel {
         return chapterIndex + 1 < book.spine.count
     }
 
+    /// Unified percentage matching the Library's `ReadingProgress.percentageInt`.
     public var percentageInt: Int {
-        Int((overallProgress * 100).rounded())
+        if let progress = book?.progress {
+            if progress.isFinished { return 100 }
+            let pct = Int((overallProgress * 100).rounded())
+            if progress.status == .reading && pct == 0 {
+                return 1
+            }
+            return min(max(pct, 0), 99)
+        }
+        return min(max(Int((overallProgress * 100).rounded()), 0), 100)
     }
 
     // MARK: - Navigation
@@ -115,8 +132,9 @@ public final class ReaderViewModel {
 
     public func goToNextChapter() {
         guard let book, chapterIndex + 1 < book.spine.count else {
-            // Reached end of book
+            // Reached end of book — explicitly mark finished and show brief E-Ink notice
             saveProgressImmediately(chapterIndex: chapterIndex, fraction: 1.0, isFinished: true)
+            triggerEndOfBookNotice()
             return
         }
         chapterIndex += 1
@@ -139,6 +157,29 @@ public final class ReaderViewModel {
         saveProgressImmediately(chapterIndex: chapterIndex, fraction: chapterProgress, isFinished: false)
     }
 
+    /// Interactive scrubber jump to any overall progress (0.0 ... 1.0) across the book.
+    public func scrubToOverallProgress(_ ratio: Double) {
+        guard let book, !book.spine.isEmpty else { return }
+        let clamped = min(max(ratio, 0), 1)
+        let target = book.chapterLocation(forOverallProgress: clamped)
+
+        if target.chapterIndex == chapterIndex {
+            chapterProgress = target.chapterFraction
+            overallProgress = clamped
+            pendingCommand = ReaderCommand(.goToFraction(target.chapterFraction))
+            scheduleProgressSave()
+        } else {
+            chapterIndex = target.chapterIndex
+            initialPosition = .fraction(target.chapterFraction)
+            chapterProgress = target.chapterFraction
+            overallProgress = clamped
+            currentPage = 1
+            totalPages = 1
+            chapterLoadToken = UUID()
+            saveProgressImmediately(chapterIndex: target.chapterIndex, fraction: target.chapterFraction, isFinished: false)
+        }
+    }
+
     public func jumpToTOCItem(_ item: TOCItem) {
         guard let book, let targetIndex = book.spineIndex(forHref: item.href) else { return }
         isTOCOpen = false
@@ -146,8 +187,7 @@ public final class ReaderViewModel {
             if let fragment = item.fragment, !fragment.isEmpty {
                 pendingCommand = ReaderCommand(.goToFragment(fragment))
             } else {
-                initialPosition = .start
-                chapterLoadToken = UUID()
+                pendingCommand = ReaderCommand(.goToFraction(0))
             }
             return
         }
@@ -163,19 +203,28 @@ public final class ReaderViewModel {
     }
 
     public func handleInternalLink(targetURL: URL) -> Bool {
-        guard let book, let rootURL = extractedRootURL else { return false }
-        let rootPath = rootURL.standardizedFileURL.path
-        let targetPath = targetURL.standardizedFileURL.path
-        guard targetPath.hasPrefix(rootPath) else { return false }
+        guard let book else { return false }
 
-        var relativePath = String(targetPath.dropFirst(rootPath.count))
-        if relativePath.hasPrefix("/") {
-            relativePath.removeFirst()
+        let normalizedHref: String
+        if targetURL.scheme?.lowercased() == EPUBURLSchemeHandler.scheme {
+            guard let rel = EPUBURLSchemeHandler.relativePath(from: targetURL) else { return false }
+            normalizedHref = rel
+        } else if targetURL.isFileURL, let rootURL = extractedRootURL {
+            let rootPath = rootURL.standardizedFileURL.path
+            let targetPath = targetURL.standardizedFileURL.path
+            guard targetPath.hasPrefix(rootPath) else { return false }
+            var relativePath = String(targetPath.dropFirst(rootPath.count))
+            if relativePath.hasPrefix("/") {
+                relativePath.removeFirst()
+            }
+            normalizedHref = normalizeRelativePath(href: relativePath, baseDir: "")
+        } else {
+            return false
         }
-        let normalizedHref = normalizeRelativePath(href: relativePath, baseDir: "")
-        let fragment = targetURL.fragment
 
+        let fragment = targetURL.fragment
         guard let targetIndex = book.spineIndex(forHref: normalizedHref) else { return false }
+
         if targetIndex == chapterIndex {
             if let fragment, !fragment.isEmpty {
                 pendingCommand = ReaderCommand(.goToFragment(fragment))
@@ -243,6 +292,16 @@ public final class ReaderViewModel {
         )
         if let updated = book {
             overallProgress = updated.progress.overallProgress
+        }
+    }
+
+    private func triggerEndOfBookNotice() {
+        endNoticeTask?.cancel()
+        showEndOfBookNotice = true
+        endNoticeTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.showEndOfBookNotice = false
         }
     }
 }

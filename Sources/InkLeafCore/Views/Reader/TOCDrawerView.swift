@@ -45,38 +45,53 @@ public struct TOCDrawerView: View {
                 }
                 .padding(20)
             } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(flattenTOC(book.toc, depth: 0), id: \.item.id) { entry in
-                            let isCurrent = entry.item.href.lowercased() == currentChapterHref.lowercased()
-                            Button {
-                                onSelectItem(entry.item)
-                            } label: {
-                                HStack(spacing: 8) {
-                                    if isCurrent {
-                                        Rectangle()
-                                            .fill(InkTheme.paperBackground)
-                                            .frame(width: 4, height: 4)
-                                    }
-                                    Text(entry.item.title)
-                                        .font(InkTheme.serifFont(
-                                            size: entry.depth == 0 ? 13.5 : 12.5,
-                                            weight: isCurrent ? .semibold : .regular
-                                        ))
-                                        .foregroundStyle(isCurrent ? InkTheme.paperBackground : InkTheme.primaryInk)
-                                        .lineLimit(2)
-                                        .multilineTextAlignment(.leading)
-                                    Spacer(minLength: 4)
-                                }
-                                .padding(.leading, 16 + CGFloat(min(entry.depth, 3)) * 16)
-                                .padding(.trailing, 14)
-                                .padding(.vertical, 10)
-                                .background(isCurrent ? InkTheme.primaryInk : Color.clear)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
+                let entries = flattenTOC(book.toc, depth: 0)
+                let activeEntryID = entries.first(where: {
+                    $0.item.href.lowercased() == currentChapterHref.lowercased()
+                })?.item.id
 
-                            InkDivider()
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            ForEach(entries, id: \.item.id) { entry in
+                                let isCurrent = entry.item.href.lowercased() == currentChapterHref.lowercased()
+                                Button {
+                                    onSelectItem(entry.item)
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        if isCurrent {
+                                            Rectangle()
+                                                .fill(InkTheme.paperBackground)
+                                                .frame(width: 4, height: 4)
+                                        }
+                                        Text(entry.item.title)
+                                            .font(InkTheme.serifFont(
+                                                size: entry.depth == 0 ? 13.5 : 12.5,
+                                                weight: isCurrent ? .semibold : .regular
+                                            ))
+                                            .foregroundStyle(isCurrent ? InkTheme.paperBackground : InkTheme.primaryInk)
+                                            .lineLimit(2)
+                                            .multilineTextAlignment(.leading)
+                                        Spacer(minLength: 4)
+                                    }
+                                    .padding(.leading, 16 + CGFloat(min(entry.depth, 3)) * 16)
+                                    .padding(.trailing, 14)
+                                    .padding(.vertical, 10)
+                                    .background(isCurrent ? InkTheme.primaryInk : Color.clear)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .id(entry.item.id)
+
+                                InkDivider()
+                            }
+                        }
+                    }
+                    .onAppear {
+                        if let activeEntryID {
+                            DispatchQueue.main.async {
+                                proxy.scrollTo(activeEntryID, anchor: .center)
+                            }
                         }
                     }
                 }

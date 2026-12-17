@@ -217,4 +217,47 @@ final class ZIPAndEPUBParserTests: XCTestCase {
         XCTAssertEqual(book.spineIndex(forHref: book.toc[0].href), 0)
         XCTAssertNotNil(storage.coverURL(for: book))
     }
+
+    func testURLSchemeHandlerDetectsExtensionlessXHTMLAndImages() {
+        let xhtmlData = "<?xml version=\"1.0\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><body>Hi</body></html>".data(using: .utf8)!
+        let (xhtmlMime, isText) = EPUBURLSchemeHandler.detectMIMEType(
+            for: URL(fileURLWithPath: "/tmp/EPUB/xhtml/Chapter1"),
+            data: xhtmlData
+        )
+        XCTAssertEqual(xhtmlMime, "application/xhtml+xml")
+        XCTAssertTrue(isText)
+
+        let pngData = makeSamplePNGData()
+        let (pngMime, isPngText) = EPUBURLSchemeHandler.detectMIMEType(
+            for: URL(fileURLWithPath: "/tmp/EPUB/images/img_noext"),
+            data: pngData
+        )
+        XCTAssertEqual(pngMime, "image/png")
+        XCTAssertFalse(isPngText)
+
+        let url = EPUBURLSchemeHandler.makeURL(relativeHref: "EPUB/xhtml/Chapter1")
+        XCTAssertNotNil(url)
+        XCTAssertEqual(EPUBURLSchemeHandler.relativePath(from: url!), "EPUB/xhtml/Chapter1")
+    }
+
+    func testOverallProgressScrubberMapping() {
+        let book = Book(
+            title: "Test",
+            author: "Author",
+            folderName: "f",
+            opfRelativePath: "content.opf",
+            spine: [
+                SpineChapter(id: "c1", href: "c1", title: "C1", byteWeight: 200),
+                SpineChapter(id: "c2", href: "c2", title: "C2", byteWeight: 800)
+            ],
+            toc: []
+        )
+        let locStart = book.chapterLocation(forOverallProgress: 0.1)
+        XCTAssertEqual(locStart.chapterIndex, 0)
+        XCTAssertEqual(locStart.chapterFraction, 0.5, accuracy: 0.01)
+
+        let locMid = book.chapterLocation(forOverallProgress: 0.6)
+        XCTAssertEqual(locMid.chapterIndex, 1)
+        XCTAssertEqual(locMid.chapterFraction, 0.5, accuracy: 0.01)
+    }
 }

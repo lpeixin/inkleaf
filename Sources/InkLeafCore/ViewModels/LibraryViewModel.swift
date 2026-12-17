@@ -225,13 +225,19 @@ public final class LibraryViewModel {
             chapterFraction: clampedFraction
         )
 
-        let reachedEnd = clampedChapter == max(0, books[idx].spine.count - 1) && clampedFraction >= 0.99
-        let resolvedFinished = isFinished ?? (reachedEnd || overall >= 0.995)
+        let isLastChapter = clampedChapter == max(0, books[idx].spine.count - 1)
+        let reachedEnd = isLastChapter && clampedFraction >= 0.99
+        let resolvedFinished: Bool
+        if let explicitFinished = isFinished {
+            resolvedFinished = explicitFinished
+        } else {
+            resolvedFinished = reachedEnd
+        }
 
         books[idx].progress = ReadingProgress(
             chapterIndex: clampedChapter,
             chapterProgress: clampedFraction,
-            overallProgress: resolvedFinished ? 1.0 : overall,
+            overallProgress: resolvedFinished ? 1.0 : min(overall, 0.994),
             isFinished: resolvedFinished,
             hasOpened: true
         )

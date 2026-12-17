@@ -4,6 +4,9 @@ public struct ReaderView: View {
     @Bindable public var viewModel: ReaderViewModel
     public let onBack: () -> Void
 
+    @State private var isScrubbing = false
+    @State private var scrubProgress: Double = 0
+
     private var l10n: LocalizationManager { viewModel.l10n }
 
     public init(viewModel: ReaderViewModel, onBack: @escaping () -> Void) {
@@ -15,11 +18,11 @@ public struct ReaderView: View {
         ZStack(alignment: .leading) {
             InkTheme.paperBackground.ignoresSafeArea()
 
-            // Main EPUB WebView
-            if let chapterURL = viewModel.currentChapterURL,
+            // Main EPUB WebView served via custom `inkleaf://` scheme
+            if let chapterHref = viewModel.currentChapterHref,
                let rootURL = viewModel.extractedRootURL {
                 EPUBWebView(
-                    chapterURL: chapterURL,
+                    chapterHref: chapterHref,
                     readAccessRootURL: rootURL,
                     chapterLoadToken: viewModel.chapterLoadToken,
                     initialPosition: viewModel.initialPosition,
@@ -32,6 +35,7 @@ public struct ReaderView: View {
                         hasPrevChapter: viewModel.hasPreviousChapter,
                         hasNextChapter: viewModel.hasNextChapter
                     ),
+                    isOverlayPresented: viewModel.isTOCOpen || viewModel.isSettingsOpen,
                     command: viewModel.pendingCommand,
                     onProgress: { page, total, fraction in
                         viewModel.handleWebProgressUpdate(
@@ -65,6 +69,19 @@ public struct ReaderView: View {
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
                 Spacer()
+                if viewModel.showEndOfBookNotice {
+                    Text(l10n.t(.endOfBook))
+                        .font(InkTheme.monoFont(size: 11.5, weight: .medium))
+                        .foregroundStyle(InkTheme.paperBackground)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .background(
+                            RoundedRectangle(cornerRadius: InkTheme.cornerRadiusSmall)
+                                .fill(InkTheme.primaryInk)
+                        )
+                        .padding(.bottom, 12)
+                        .transition(.opacity)
+                }
                 if viewModel.isChromeVisible {
                     bottomToolbar
                         .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -78,9 +95,7 @@ public struct ReaderView: View {
                 HStack(spacing: 0) {
                     TOCDrawerView(
                         book: book,
-                        currentChapterHref: book.spine.indices.contains(viewModel.chapterIndex)
-                            ? book.spine[viewModel.chapterIndex].href
-                            : "",
+                        currentChapterHref: viewModel.currentChapterHref ?? "",
                         l10n: l10n,
                         onSelectItem: { item in
                             viewModel.jumpToTOCItem(item)
@@ -103,7 +118,7 @@ public struct ReaderView: View {
                 .transition(.opacity)
             }
         }
-        .background(readerKeyboardShortcuts)
+        .background(escapeShortcut)
         .onDisappear {
             viewModel.saveProgressImmediately()
         }
@@ -195,14 +210,25 @@ public struct ReaderView: View {
         }
     }
 
-    // MARK: - Bottom Toolbar
+    // MARK: - Bottom Toolbar (with Interactive Scrubbable Progress Bar)
+
+    private var displayedProgress: Double {
+        isScrubbing ? scrubProgress : viewModel.overallProgress
+    }
+
+    private var displayedPercentageInt: Int {
+        if isScrubbing {
+            return Int((scrubProgress * 100).rounded())
+        }
+        return viewModel.percentageInt
+    }
 
     private var bottomToolbar: some View {
         VStack(spacing: 0) {
             InkDivider(strong: true)
 
             HStack(spacing: 14) {
-                // Previous Chapter / Page controls
+                // Previous Page / Chapter button
                 Button {
                     if viewModel.settings.readingMode == .paginated {
                         viewModel.previousPage()
@@ -220,7 +246,7 @@ public struct ReaderView: View {
                     Text(l10n.format(.pageProgressFormat, viewModel.currentPage, viewModel.totalPages))
                         .font(InkTheme.monoFont(size: 11.5, weight: .medium))
                         .foregroundStyle(InkTheme.primaryInk)
-                        .frame(minWidth: 88, alignment: .leading)
+                        .frame(minWidth: 96, alignment: .leading)
                 } else {
                     Text(viewModel.currentChapterTitle)
                         .font(InkTheme.uiFont(size: 11.5))
@@ -229,17 +255,28 @@ public struct ReaderView: View {
                         .frame(maxWidth: 220, alignment: .leading)
                 }
 
-                // Overall reading progress bar
-                InkProgressBar(progress: viewModel.overallProgress, height: 3)
-                    .frame(maxWidth: .infinity)
+                // Interactive E-Ink progress scrubber
+                InkProgressScrubber(
+                    progress: displayedProgress,
+                    isScrubbing: isScrubbing,
+                    onScrubChanged: { ratio in
+                        isScrubbing = true
+                        scrubProgress = ratio
+                    },
+                    onScrubEnded: { ratio in
+                        isScrubbing = false
+                        viewModel.scrubToOverallProgress(ratio)
+                    }
+                )
+                .frame(maxWidth: .infinity)
 
                 // Overall percentage
-                Text("\(viewModel.percentageInt)%")
+                Text("\(displayedPercentageInt)%")
                     .font(InkTheme.monoFont(size: 11.5, weight: .semibold))
                     .foregroundStyle(InkTheme.primaryInk)
                     .frame(minWidth: 38, alignment: .trailing)
 
-                // Next Chapter / Page controls
+                // Next Page / Chapter button
                 Button {
                     if viewModel.settings.readingMode == .paginated {
                         viewModel.nextPage()
@@ -286,52 +323,78 @@ public struct ReaderView: View {
         .allowsHitTesting(false)
     }
 
-    // MARK: - Hidden Keyboard Shortcuts (Fallback when focus is outside WebView)
+    // MARK: - Escape Key Handler (Paginated Page Keys Owned Directly by InkLeafWKWebView)
 
-    private var readerKeyboardShortcuts: some View {
-        Group {
-            Button("") {
-                if viewModel.settings.readingMode == .paginated {
-                    viewModel.nextPage()
-                }
+    private var escapeShortcut: some View {
+        Button("") {
+            if viewModel.isTOCOpen {
+                viewModel.isTOCOpen = false
+            } else if viewModel.isSettingsOpen {
+                viewModel.isSettingsOpen = false
+            } else {
+                viewModel.saveProgressImmediately()
+                onBack()
             }
-            .keyboardShortcut(.rightArrow, modifiers: [])
-
-            Button("") {
-                if viewModel.settings.readingMode == .paginated {
-                    viewModel.previousPage()
-                }
-            }
-            .keyboardShortcut(.leftArrow, modifiers: [])
-
-            Button("") {
-                if viewModel.settings.readingMode == .paginated && !viewModel.isTOCOpen && !viewModel.isSettingsOpen {
-                    viewModel.nextPage()
-                }
-            }
-            .keyboardShortcut(.space, modifiers: [])
-
-            Button("") {
-                if viewModel.settings.readingMode == .paginated && !viewModel.isTOCOpen && !viewModel.isSettingsOpen {
-                    viewModel.previousPage()
-                }
-            }
-            .keyboardShortcut(.space, modifiers: [.shift])
-
-            Button("") {
-                if viewModel.isTOCOpen {
-                    viewModel.isTOCOpen = false
-                } else if viewModel.isSettingsOpen {
-                    viewModel.isSettingsOpen = false
-                } else {
-                    viewModel.saveProgressImmediately()
-                    onBack()
-                }
-            }
-            .keyboardShortcut(.escape, modifiers: [])
         }
+        .keyboardShortcut(.escape, modifiers: [])
         .frame(width: 0, height: 0)
         .opacity(0)
         .allowsHitTesting(false)
+    }
+}
+
+/// Interactive E-Ink progress scrubber bar supporting click-to-jump and drag scrubbing.
+private struct InkProgressScrubber: View {
+    let progress: Double
+    let isScrubbing: Bool
+    let onScrubChanged: (Double) -> Void
+    let onScrubEnded: (Double) -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        GeometryReader { geo in
+            let clamped = min(max(progress, 0), 1)
+            let width = max(1, geo.size.width)
+            let fillWidth = width * clamped
+
+            ZStack(alignment: .leading) {
+                Rectangle()
+                    .fill(InkTheme.subtleBorder)
+                    .frame(height: isHovering || isScrubbing ? 4 : 3)
+
+                Rectangle()
+                    .fill(InkTheme.primaryInk)
+                    .frame(width: fillWidth, height: isHovering || isScrubbing ? 4 : 3)
+
+                if isHovering || isScrubbing {
+                    Rectangle()
+                        .fill(InkTheme.primaryInk)
+                        .frame(width: 8, height: 12)
+                        .overlay(
+                            Rectangle()
+                                .stroke(InkTheme.paperBackground, lineWidth: 1)
+                        )
+                        .offset(x: min(max(0, fillWidth - 4), width - 8))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        let ratio = min(max(value.location.x / width, 0), 1)
+                        onScrubChanged(ratio)
+                    }
+                    .onEnded { value in
+                        let ratio = min(max(value.location.x / width, 0), 1)
+                        onScrubEnded(ratio)
+                    }
+            )
+            .onHover { hovering in
+                isHovering = hovering
+            }
+        }
+        .frame(height: 18)
     }
 }

@@ -176,6 +176,26 @@ public struct Book: Codable, Identifiable, Hashable, Sendable {
         return min(max((precedingWeight + currentWeight) / totalWeight, 0), 1)
     }
 
+    /// Maps an overall book progress (0.0 ... 1.0) back to a target chapter index and in-chapter fraction.
+    public func chapterLocation(forOverallProgress ratio: Double) -> (chapterIndex: Int, chapterFraction: Double) {
+        guard !spine.isEmpty else { return (0, 0) }
+        let clamped = min(max(ratio, 0), 1)
+        let totalWeight = Double(spine.reduce(0) { $0 + max(1, $1.byteWeight) })
+        guard totalWeight > 0 else { return (0, 0) }
+
+        let targetWeight = clamped * totalWeight
+        var cumulative: Double = 0
+        for (idx, chapter) in spine.enumerated() {
+            let weight = Double(max(1, chapter.byteWeight))
+            if cumulative + weight >= targetWeight || idx == spine.count - 1 {
+                let within = min(max((targetWeight - cumulative) / weight, 0), 1)
+                return (idx, within)
+            }
+            cumulative += weight
+        }
+        return (spine.count - 1, 1.0)
+    }
+
     /// Matches a TOC href (normalized relative path) to the corresponding spine index.
     public func spineIndex(forHref href: String) -> Int? {
         let normalizedTarget = href.lowercased()
